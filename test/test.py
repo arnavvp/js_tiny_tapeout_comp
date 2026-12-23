@@ -3,38 +3,53 @@
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles
+from cocotb.triggers import ClockCycles, FallingEdge
+
+# The blink program is: SET uo0 toggle (1 cycle), WAIT 4 (4 cycles), JUMP 0 (1 cycle)
+CYCLES_PER_FLIP = 1 + 4 + 1
 
 
-@cocotb.test()
-async def test_project(dut):
-    dut._log.info("Start")
-
-    # Set the clock period to 10 us (100 KHz)
-    clock = Clock(dut.clk, 10, unit="us")
-    cocotb.start_soon(clock.start())
-
-    # Reset
-    dut._log.info("Reset")
+async def start_and_reset(dut):
+    """Start a 50 MHz clock, then hold the chip in reset for 10 cycles."""
+    cocotb.start_soon(Clock(dut.clk, 20, unit="ns").start())
     dut.ena.value = 1
     dut.ui_in.value = 0
     dut.uio_in.value = 0
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 10)
+    # The chip changes on rising edges, so the test acts on falling edges.
+    await FallingEdge(dut.clk)
+
+
+@cocotb.test()
+async def test_reset(dut):
+    """During reset, uo pins are low and uio pins are released."""
+    await start_and_reset(dut)
+    assert dut.uo_out.value == 0
+    assert dut.uio_oe.value == 0
+
+
+@cocotb.test()
+async def test_blink(dut):
+    """uo_out[0] flips at exact intervals, and the other uo pins stay low."""
+    await start_and_reset(dut)
     dut.rst_n.value = 1
 
-    dut._log.info("Test project behavior")
+    # Look at the pins once per clock cycle
+    samples = []
+    for _ in range(200):
+        await FallingEdge(dut.clk)
+        samples.append(int(dut.uo_out.value))
 
-    # Set the input values you want to test
-    dut.ui_in.value = 20
-    dut.uio_in.value = 30
+    assert all(s in (0, 1) for s in samples), "a pin other than uo_out[0] changed"
+    assert samples[0] == 1, "the first instruction should set uo_out[0] high"
 
-    # Wait for one clock cycle to see the output values
-    await ClockCycles(dut.clk, 1)
+    # Find the cycles where uo_out[0] flipped, and measure the gaps between them
+    flips = [i for i in range(1, len(samples)) if samples[i] != samples[i - 1]]
+    gaps = [later - earlier for earlier, later in zip(flips, flips[1:])]
+    dut._log.info(f"cycles between flips: {gaps}")
 
-    # The following assersion is just an example of how to check the output values.
-    # Change it to match the actual expected output of your module:
-    assert dut.uo_out.value == 50
-
-    # Keep testing the module by changing the input values, waiting for
-    # one or more clock cycles, and asserting the expected output values.
+    assert len(gaps) >= 5, "uo_out[0] is not blinking"
+    assert all(gap == CYCLES_PER_FLIP for gap in gaps), (
+        f"expected {CYCLES_PER_FLIP} cycles between flips, got {gaps}"
+    )
