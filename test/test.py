@@ -5,8 +5,8 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge
 
-# The blink program is: SET uo0 toggle (1 cycle), WAIT 4 (4 cycles), JUMP 0 (1 cycle)
-CYCLES_PER_FLIP = 1 + 4 + 1
+# One UART bit at 115200 baud with a 50 MHz clock
+CYCLES_PER_BIT = 434
 
 
 async def start_and_reset(dut):
@@ -29,27 +29,55 @@ async def test_reset(dut):
     assert dut.uio_oe.value == 0
 
 
+async def wait_for_tx(dut, level):
+    """Wait until TX (uo_out[0]) is at this level. Return how many cycles it took."""
+    for cycles in range(10000):
+        if int(dut.uo_out.value) & 1 == level:
+            return cycles
+        await FallingEdge(dut.clk)
+    assert False, f"TX never became {level}"
+
+
+async def receive_byte(dut):
+    """A simple UART receiver: read each bit in the middle."""
+    await wait_for_tx(dut, 1)
+    await wait_for_tx(dut, 0)  # start bit begins
+    await ClockCycles(dut.clk, CYCLES_PER_BIT // 2, rising=False)
+    assert int(dut.uo_out.value) & 1 == 0, "start bit is too short"
+
+    byte = 0
+    for i in range(8):  # lowest bit first
+        await ClockCycles(dut.clk, CYCLES_PER_BIT, rising=False)
+        byte |= (int(dut.uo_out.value) & 1) << i
+
+    await ClockCycles(dut.clk, CYCLES_PER_BIT, rising=False)
+    assert int(dut.uo_out.value) & 1 == 1, "stop bit is not high"
+    return byte
+
+
 @cocotb.test()
-async def test_blink(dut):
-    """uo_out[0] flips at exact intervals, and the other uo pins stay low."""
+async def test_uart_byte(dut):
+    """The chip sends the letter A, twice in a row."""
     await start_and_reset(dut)
     dut.rst_n.value = 1
+    for _ in range(2):
+        byte = await receive_byte(dut)
+        dut._log.info(f"received {byte:#04x} = {chr(byte)}")
+        assert byte == ord("A"), f"expected 0x41, got {byte:#04x}"
 
-    # Look at the pins once per clock cycle
-    samples = []
-    for _ in range(200):
-        await FallingEdge(dut.clk)
-        samples.append(int(dut.uo_out.value))
 
-    assert all(s in (0, 1) for s in samples), "a pin other than uo_out[0] changed"
-    assert samples[0] == 1, "the first instruction should set uo_out[0] high"
+@cocotb.test()
+async def test_uart_timing(dut):
+    """Every bit lasts exactly 434 cycles."""
+    await start_and_reset(dut)
+    dut.rst_n.value = 1
+    await wait_for_tx(dut, 1)
+    await wait_for_tx(dut, 0)
 
-    # Find the cycles where uo_out[0] flipped, and measure the gaps between them
-    flips = [i for i in range(1, len(samples)) if samples[i] != samples[i - 1]]
-    gaps = [later - earlier for earlier, later in zip(flips, flips[1:])]
-    dut._log.info(f"cycles between flips: {gaps}")
-
-    assert len(gaps) >= 5, "uo_out[0] is not blinking"
-    assert all(gap == CYCLES_PER_FLIP for gap in gaps), (
-        f"expected {CYCLES_PER_FLIP} cycles between flips, got {gaps}"
-    )
+    # A = 0x41. On the wire: start 0, then 1 0 0 0 0 0 1 0, then stop 1.
+    # Equal bits in a row join up, so TX stays at each level for this many bits:
+    bits = []
+    for next_level in [1, 0, 1, 0, 1]:
+        bits.append(await wait_for_tx(dut, next_level) / CYCLES_PER_BIT)
+    dut._log.info(f"length of each level, in bits: {bits}")
+    assert bits == [1, 1, 5, 1, 1], f"wrong bit lengths: {bits}"

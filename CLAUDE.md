@@ -21,15 +21,19 @@ extra such as PS/2 if time allows. USB and Ethernet are out of scope for the cur
 
 ## Current state
 Check the files before relying on this section, and update it when it changes.
-- `src/project.v` is still the template example (an adder). No processor exists yet.
-- The instruction set, pin map and program-loading method are not decided.
-- There is no assembler and there are no protocol programs.
+- The processor runs `SET`, `WAIT`, `JUMP`, `LOAD`, `COUNT` and `SHIFT OUT`, on `uo` pins only.
+- The program is fixed in `src/program_memory.v`. It sends the letter A over UART.
+- `docs/isa.md` describes the full planned instruction set and what is still undecided.
+- Not built yet: `uio` pins, pin jumps, the other instructions, program loading, the assembler.
 
 ## Repo map
 | Path | Purpose |
 |---|---|
 | `info.yaml` | Project settings, source file list, pin names |
-| `src/` | Verilog. Top module is in `project.v` |
+| `src/project.v` | Top level: connects the pins, processor and memory |
+| `src/cpu.v` | The processor: decoder and all instructions |
+| `src/program_memory.v` | The program |
+| `docs/isa.md` | Instruction set |
 | `src/config.json` | Layout tool settings. `CLOCK_PERIOD` is in ns |
 | `test/` | cocotb tests (`test.py`), testbench (`tb.v`), `Makefile` |
 | `docs/info.md` | Datasheet page |

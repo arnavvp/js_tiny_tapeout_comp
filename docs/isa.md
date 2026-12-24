@@ -1,6 +1,7 @@
 # Instruction set
 
-**Status: draft.** This describes the planned design. Nothing here is built in Verilog yet.
+**Status: draft.** This describes the planned design. Only part of it is built in Verilog so far;
+see `src/project.v`.
 
 The chip runs a small program of up to 32 instructions, numbered 0 to 31. The instructions know
 nothing about UART, SPI or I2C. Each protocol is a program.
@@ -22,7 +23,7 @@ After reset: the program starts at line 0, all `uo` pins are low, and all `uio` 
 |---|---|---|
 | Program counter | 5 bits | The current line |
 | Wait counter | 12 bits | Used inside `WAIT` |
-| Loop counter | To be decided | Set by `COUNT`, used by `JUMP` |
+| Loop counter | 8 bits | Set by `COUNT`, used by `JUMP` |
 | Output shift register | 8 bits | Byte being sent |
 | Input shift register | 8 bits | Byte being received |
 
@@ -47,8 +48,8 @@ Input pins pass through two flip-flops before the program sees them, so a change
 | 4 | `LOAD` | Put a fixed byte in the output shift register | 1 | Settled |
 | 5 | `GET` | Take the next byte to send, waiting if there is none | 1 or more | Settled |
 | 6 | `PUT` | Hand back a received byte | To be decided | To be decided |
-| 7 | `COUNT` | Set the loop counter | 1 | To be decided |
-| 8 | `SHIFT OUT` | Send one bit to a pin | 1 | To be decided |
+| 7 | `COUNT` | Set the loop counter | 1 | Settled |
+| 8 | `SHIFT OUT` | Send one bit to a pin | 1 | Settled |
 | 9 | `SHIFT IN` | Read one bit from a pin | 1 | To be decided |
 | 10 | `WAIT PIN` | Pause until a pin is high or low | 1 or more | To be decided |
 | 11-15 | - | Spare | 1 | - |
@@ -112,6 +113,29 @@ The byte is fixed when the program is written. Useful for values such as an I2C 
 Copies the byte waiting in the holding register into the output shift register, and marks the
 holding register empty. If no byte is waiting, it stays on this line until one arrives.
 
+### COUNT
+
+```
+[ 0111 ][ unused: 4 ][ number: 8 ]
+```
+
+Puts `number` in the loop counter. With `JUMP` when `001` at the end of a loop, the loop runs
+`number` times, from 1 to 255. `COUNT 0` runs it 256 times, because subtracting 1 from 0 wraps to 255.
+
+### SHIFT OUT
+
+```
+[ 1000 ][ pin: 4 ][ order: 1 ][ open-drain: 1 ][ unused: 6 ]
+```
+
+Puts the next bit of the output shift register on the pin, then moves the remaining bits along
+by one. The empty place is filled with 0.
+
+| Field | 0 | 1 |
+|---|---|---|
+| Order | Lowest bit first (UART) | Highest bit first (SPI, I2C) |
+| Open-drain | A 1 drives the pin high | A 1 releases the pin (I2C). Only for `uio` pins |
+
 ## Example: blink a pin
 
 | Line | Instruction | Binary | Hex |
@@ -122,11 +146,30 @@ holding register empty. If no byte is waiting, it stays on this line until one a
 
 The loop takes 1 + 4 + 1 = 6 cycles, so `uo[0]` flips every 6 cycles.
 
+## Example: send the letter A over UART
+
+115200 baud with a 50 MHz clock, so one bit is 434 cycles.
+
+| Line | Instruction | Hex | Purpose |
+|---|---|---|---|
+| 0 | `SET uo0, high` | `1040` | Idle |
+| 1 | `WAIT 2000` | `27D0` | Gap between bytes |
+| 2 | `LOAD 0x41` | `4041` | The letter A |
+| 3 | `SET uo0, low` | `1000` | Start bit |
+| 4 | `WAIT 432` | `21B0` | |
+| 5 | `COUNT 8` | `7008` | 8 data bits |
+| 6 | `SHIFT OUT uo0` | `8000` | Next data bit |
+| 7 | `WAIT 432` | `21B0` | |
+| 8 | `JUMP 6, if not zero` | `3310` | |
+| 9 | `SET uo0, high` | `1040` | Stop bit |
+| 10 | `JUMP 1, always` | `3080` | Send it again |
+
+Each data bit takes 1 (`SHIFT OUT`) + 432 (`WAIT`) + 1 (`JUMP`) = 434 cycles.
+
 ## Still to decide
 
 - **Long waits.** At 50 MHz, one bit at 9600 baud is about 5208 cycles, more than `WAIT` can hold.
   Plan: a clock divider that makes each `WAIT` count last several cycles.
-- **Bit order.** UART sends the lowest bit first; SPI and I2C usually send the highest first.
-- **Open-drain output.** For I2C, `SHIFT OUT` must release the pin for a 1 instead of driving it high.
+- **Bit order for `SHIFT IN`.** It needs the same choice as `SHIFT OUT`.
 - **Program loading.** Plan: an SPI-style input on three `ui` pins while the processor is stopped.
   The same pins could also fill the holding register used by `GET`.
