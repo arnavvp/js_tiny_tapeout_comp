@@ -5,30 +5,23 @@
 
 `default_nettype none
 
-// Program memory: give it a line number, get back the instruction on that line.
-// The program is fixed for now. Later it will be loaded from outside the chip.
+// Program memory: 32 lines of 16 bits. The loader writes it and the processor reads it.
 
 module program_memory (
-    input  wire [4:0]  line,
-    output reg  [15:0] instr
+    input  wire        clk,
+    input  wire        write,       // high for one cycle: store write_data now
+    input  wire [4:0]  write_line,
+    input  wire [15:0] write_data,
+    input  wire [4:0]  line,        // which line the processor wants
+    output wire [15:0] instr        // the instruction on that line
 );
 
-  // Send the letter A over UART on uo[0], again and again (115200 baud at 50 MHz)
-  always @(*) begin
-    case (line)
-      5'd0:    instr = 16'h1040;  // SET uo0, high       (idle)
-      5'd1:    instr = 16'h27D0;  // WAIT 2000           (gap between bytes)
-      5'd2:    instr = 16'h4041;  // LOAD 0x41           (the letter A)
-      5'd3:    instr = 16'h1000;  // SET uo0, low        (start bit)
-      5'd4:    instr = 16'h21B0;  // WAIT 432
-      5'd5:    instr = 16'h7008;  // COUNT 8
-      5'd6:    instr = 16'h8000;  // SHIFT OUT uo0       (next data bit)
-      5'd7:    instr = 16'h21B0;  // WAIT 432
-      5'd8:    instr = 16'h3310;  // JUMP 6, if not zero
-      5'd9:    instr = 16'h1040;  // SET uo0, high       (stop bit)
-      5'd10:   instr = 16'h3080;  // JUMP 1, always
-      default: instr = 16'h0000;  // NOP
-    endcase
+  reg [15:0] lines[0:31];
+
+  always @(posedge clk) begin
+    if (write) lines[write_line] <= write_data;
   end
+
+  assign instr = lines[line];
 
 endmodule

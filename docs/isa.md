@@ -15,7 +15,8 @@ nothing about UART, SPI or I2C. Each protocol is a program.
 - Unused bits must be 0, so they can be given a meaning later.
 - Unknown opcodes do nothing for 1 cycle.
 
-After reset: the program starts at line 0, all `uo` pins are low, and all `uio` pins are released.
+While the chip is in reset or loading a program, all `uo` pins are low and all `uio` pins are
+released. When loading finishes, the program starts at line 0.
 
 ### Registers
 
@@ -136,6 +137,33 @@ by one. The empty place is filled with 0.
 | Order | Lowest bit first (UART) | Highest bit first (SPI, I2C) |
 | Open-drain | A 1 drives the pin high | A 1 releases the pin (I2C). Only for `uio` pins |
 
+## Loading a program
+
+A program is sent into the chip over three pins. It works like SPI mode 0, with the chip as the
+receiver.
+
+| Pin | Name | Purpose |
+|---|---|---|
+| `ui[0]` | `LOAD_CLK` | Each rising edge means "read one bit" |
+| `ui[1]` | `LOAD_DATA` | The bit |
+| `ui[2]` | `LOAD_EN` | High while a program is being sent |
+
+1. With `LOAD_CLK` low, set `LOAD_EN` high. The processor stops.
+2. Send all 32 lines, line 0 first, and the highest bit of each line first. That is 512 bits.
+   Fill unused lines with `NOP` (`0000`).
+3. For each bit: set `LOAD_DATA` while `LOAD_CLK` is low, then set `LOAD_CLK` high, then low.
+4. Set `LOAD_EN` low. The processor starts at line 0.
+
+Rules:
+
+- `LOAD_CLK` must be at most one tenth of the chip's clock: 5 MHz at 50 MHz. Wait at least half a
+  `LOAD_CLK` period after changing `LOAD_EN`, before the first bit and after the last one.
+- The processor only starts after all 512 bits have arrived. If fewer arrive, it stays stopped
+  until a complete program is sent. Extra bits are ignored.
+- A new program can be loaded at any time, without a reset.
+- The program is lost on reset or when power is removed, so it must be sent again.
+- A running program can use `ui[0]` and `ui[1]` as normal inputs, but `ui[2]` must stay low.
+
 ## Example: blink a pin
 
 | Line | Instruction | Binary | Hex |
@@ -171,5 +199,4 @@ Each data bit takes 1 (`SHIFT OUT`) + 432 (`WAIT`) + 1 (`JUMP`) = 434 cycles.
 - **Long waits.** At 50 MHz, one bit at 9600 baud is about 5208 cycles, more than `WAIT` can hold.
   Plan: a clock divider that makes each `WAIT` count last several cycles.
 - **Bit order for `SHIFT IN`.** It needs the same choice as `SHIFT OUT`.
-- **Program loading.** Plan: an SPI-style input on three `ui` pins while the processor is stopped.
-  The same pins could also fill the holding register used by `GET`.
+- **Data for `GET`.** How the outside world fills the holding register while a program runs.

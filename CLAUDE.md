@@ -22,17 +22,19 @@ extra such as PS/2 if time allows. USB and Ethernet are out of scope for the cur
 ## Current state
 Check the files before relying on this section, and update it when it changes.
 - The processor runs `SET`, `WAIT`, `JUMP`, `LOAD`, `COUNT` and `SHIFT OUT`, on `uo` pins only.
-- The program is fixed in `src/program_memory.v`. It sends the letter A over UART.
+- Programs are loaded over `ui[0..2]`. See "Loading a program" in `docs/isa.md`.
+- `test/test.py` loads a program that sends a byte over UART.
 - `docs/isa.md` describes the full planned instruction set and what is still undecided.
-- Not built yet: `uio` pins, pin jumps, the other instructions, program loading, the assembler.
+- Not built yet: `uio` pins, pin jumps, the other instructions, the assembler.
 
 ## Repo map
 | Path | Purpose |
 |---|---|
 | `info.yaml` | Project settings, source file list, pin names |
-| `src/project.v` | Top level: connects the pins, processor and memory |
+| `src/project.v` | Top level: connects the pins, loader, memory and processor |
 | `src/cpu.v` | The processor: decoder and all instructions |
-| `src/program_memory.v` | The program |
+| `src/loader.v` | Receives a program from outside |
+| `src/program_memory.v` | 32 lines of 16 bits |
 | `docs/isa.md` | Instruction set |
 | `src/config.json` | Layout tool settings. `CLOCK_PERIOD` is in ns |
 | `test/` | cocotb tests (`test.py`), testbench (`tb.v`), `Makefile` |
